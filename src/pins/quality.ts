@@ -7,10 +7,10 @@ export const isCompact = () =>
 export function getQuality() {
   const compact = isCompact();
   return {
-    segments: compact ? 8 : 10,
-    shadowSize: compact ? 1024 : 2048,
+    segments: 10,
+    shadowSize: 2048,
     motes: compact ? 22 : 46,
-    maxPixelRatio: 1.75,
+    maxPixelRatio: compact ? 2.25 : 1.75,
   };
 }
 
