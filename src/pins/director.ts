@@ -408,8 +408,7 @@ class PinDirector {
   }
 
   /**
-   * Steps quality down when frames run long: resolution, then shadows and motes, then the 2D renderer.
-   * Judged on wall time, so a very slow machine is helped within seconds.
+   * Steps resolution down once on slow frames while keeping floating motes visible.
    */
   private measure(deltaMs: number) {
     if (this.intro.progress < 1 || deltaMs > 1500) return;
@@ -419,15 +418,11 @@ class PinDirector {
     const average = this.loadTime / this.loadFrames;
     this.loadTime = 0;
     this.loadFrames = 0;
-    if (average < 38) return;
-    if (this.economy >= 2) return;
+    if (average < 55) return;
+    if (this.economy >= 1) return;
     this.economy++;
-    if (this.economy === 1) this.view?.resize(this.width, this.height, (this.ratio = Math.min(1.25, this.ratio)));
-    if (this.economy === 2) {
-      this.view?.resize(this.width, this.height, (this.ratio = 1));
-      this.view?.simplify();
-    }
-    if (this.economy > 2 && average > 48) this.onOverload?.();
+    this.view?.resize(this.width, this.height, (this.ratio = Math.min(1.25, this.ratio)));
+    this.view?.simplify();
   }
 }
 

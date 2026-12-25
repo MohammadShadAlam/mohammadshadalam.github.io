@@ -335,10 +335,10 @@ export class WebGLPinView implements PinView {
     this.renderer.clear();
   }
 
-  /** Drops the shadow pass and the loose pins on machines that cannot keep up. */
+  /** Drops the shadow pass while keeping the floating motes visible. */
   simplify() {
     this.key.castShadow = false;
-    this.motes.visible = false;
+    this.motes.visible = true;
   }
 
   dispose() {
