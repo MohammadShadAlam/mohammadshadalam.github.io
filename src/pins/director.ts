@@ -86,6 +86,7 @@ class PinDirector {
   private still = false;
   private stillKey = '';
   private lastScroll = 0;
+  private lastLead: StageName | null = null;
   private lean = 0;
   private amp = HEIGHTS.msa!;
 
@@ -110,6 +111,7 @@ class PinDirector {
     this.loadFrames = 0;
     this.economy = 0;
     this.current = 'msa';
+    this.lastLead = null;
     this.lastScroll = window.scrollY;
     this.lean = 0;
     this.resize(width, height, ratio);
@@ -118,6 +120,7 @@ class PinDirector {
     window.addEventListener('touchmove', this.onTouch, { passive: true });
     window.addEventListener('touchend', this.onRelease, { passive: true });
     document.documentElement.addEventListener('pointerleave', this.onRelease);
+    document.addEventListener('visibilitychange', this.onVisibility);
     gsap.ticker.add(this.frame);
   }
 
@@ -128,9 +131,23 @@ class PinDirector {
     window.removeEventListener('touchmove', this.onTouch);
     window.removeEventListener('touchend', this.onRelease);
     document.documentElement.removeEventListener('pointerleave', this.onRelease);
+    document.removeEventListener('visibilitychange', this.onVisibility);
     this.view = null;
     this.sim = null;
   }
+
+  private readonly onVisibility = () => {
+    this.lastScroll = window.scrollY;
+    this.lean = 0;
+    this.pointer.leanX = 0;
+    this.pointer.leanY = 0;
+    if (document.visibilityState === 'visible') {
+      this.placed = false;
+      this.stillKey = '';
+      this.loadTime = 0;
+      this.loadFrames = 0;
+    }
+  };
 
   resize(width: number, height: number, ratio: number) {
     this.width = width;
@@ -237,10 +254,11 @@ class PinDirector {
   private readonly frame = (time: number, deltaMs: number) => {
     const { view, sim, pose, pointer } = this;
     if (!view || !sim) return;
+    if (document.visibilityState === 'hidden') return;
     const target = this.resolve();
     if (!target) return;
 
-    const delta = Math.min(deltaMs / 1000, 0.1);
+    const delta = Math.min(Math.max(deltaMs, 0) / 1000, 0.05);
     const { a, b, t, scale } = target;
     const from = STAGES[a.name];
     const to = STAGES[b.name];
@@ -260,6 +278,7 @@ class PinDirector {
       this.placed = false;
       this.stillKey = '';
       this.current = 'msa';
+      this.lastLead = null;
       this.lean = 0;
       sim.morph = 0;
       return;
@@ -273,6 +292,9 @@ class PinDirector {
     }
 
     const wasPlaced = this.placed;
+    const stageChanged = this.lastLead !== null && this.lastLead !== lead;
+    this.lastLead = lead;
+
     const follow = wasPlaced && arrived === 1 ? ease(15, delta) : 1;
     pose.x += (x - pose.x) * follow;
     pose.y += (y - pose.y) * follow;
@@ -297,9 +319,11 @@ class PinDirector {
 
     easeRamp(this.ramp, spec.ramp, ease(5, delta));
 
-    if (relief !== this.current || !wasPlaced) {
+    const fastReverseJump = stageChanged && Math.abs(rawVelocity) > 1.8;
+    if (relief !== this.current || !wasPlaced || fastReverseJump) {
       this.current = relief;
-      sim.show(getRelief(relief), 0, 0, !wasPlaced);
+      const immediate = !wasPlaced || fastReverseJump;
+      sim.show(getRelief(relief), 0, 0, immediate);
       if (!wasPlaced) sim.settle(time);
     }
 
