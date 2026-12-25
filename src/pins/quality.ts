@@ -16,7 +16,7 @@ export function getQuality() {
 
 const layouts = new Map<number, PinLayout>();
 
-export function getLayout(side = isCompact() ? 42 : 51): PinLayout {
+export function getLayout(side = isCompact() ? 48 : 51): PinLayout {
   let layout = layouts.get(side);
   if (!layout) {
     layout = createLayout(side);
