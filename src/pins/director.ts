@@ -110,6 +110,8 @@ class PinDirector {
     this.loadFrames = 0;
     this.economy = 0;
     this.current = 'msa';
+    this.lastScroll = window.scrollY;
+    this.lean = 0;
     this.resize(width, height, ratio);
     window.addEventListener('pointermove', this.onPointer, { passive: true });
     window.addEventListener('pointerdown', this.onPress, { passive: true });
@@ -214,10 +216,11 @@ class PinDirector {
     }
 
     const t = (middle - above.y) / gap;
-    // Single-column layouts have text between the stages. Shrink away there instead of crossing it.
+    // Single-column layouts have text between the stages. Keep a small minimum scale so re-entry doesn't clear/flash.
     if (this.width < 1024) {
       const one = t < 0.5 ? above : below;
-      return { a: one, b: one, t: 0, scale: smooth(clamp01((Math.abs(t - 0.5) - 0.02) / 0.16)) };
+      const s = Math.max(0.15, smooth(clamp01((Math.abs(t - 0.5) - 0.02) / 0.16)));
+      return { a: one, b: one, t: 0, scale: s };
     }
     return { a: above, b: below, t: smooth(clamp01((t - 0.2) / 0.6)), scale: 1 };
   }
@@ -250,12 +253,15 @@ class PinDirector {
     const y = mix(start.y, mix(a.y, b.y, t), arrived);
     const radius = mix(start.radius, mix(a.radius, b.radius, t) * scale, arrived);
 
-    // Off screen: clear once, then cost nothing.
+    // Off screen: clear once, reset stale reverse-scroll state, then cost nothing.
     if (radius < 4 || y + radius * 1.5 < 0 || y - radius * 1.5 > this.height) {
       if (this.drawing) view.clear();
       this.drawing = false;
       this.placed = false;
       this.stillKey = '';
+      this.current = 'msa';
+      this.lean = 0;
+      sim.morph = 0;
       return;
     }
 
@@ -266,20 +272,22 @@ class PinDirector {
       return;
     }
 
-    const follow = this.placed && arrived === 1 ? ease(15, delta) : 1;
+    const wasPlaced = this.placed;
+    const follow = wasPlaced && arrived === 1 ? ease(15, delta) : 1;
     pose.x += (x - pose.x) * follow;
     pose.y += (y - pose.y) * follow;
     pose.radius += (radius - pose.radius) * follow;
     this.placed = true;
 
-    // Lean towards the cursor, and a little into the scroll.
+    // Lean towards the cursor, and softly into the scroll (clamped to prevent reverse-fling spikes).
     const lean = ease(4, delta);
     pointer.leanX += ((pointer.active ? pointer.x / this.width - 0.5 : 0) - pointer.leanX) * lean;
     pointer.leanY += ((pointer.active ? pointer.y / this.height - 0.5 : 0) - pointer.leanY) * lean;
     const scroll = window.scrollY;
-    const velocity = (scroll - this.lastScroll) / Math.max(delta, 1 / 120) / this.height;
+    const rawVelocity = (scroll - this.lastScroll) / Math.max(delta, 1 / 120) / this.height;
     this.lastScroll = scroll;
-    this.lean += (Math.max(-1, Math.min(1, velocity * 0.4)) - this.lean) * ease(5, delta);
+    const clampedVelocity = Math.max(-0.65, Math.min(0.65, rawVelocity * 0.35));
+    this.lean += (clampedVelocity - this.lean) * ease(6, delta);
 
     pose.tilt = mix(rad(90), rad(mix(from.tilt, to.tilt, t)) + pointer.leanY * 0.22 - this.lean * 0.16, arrived);
     pose.yaw = (rad(mix(from.yaw, to.yaw, t)) + pointer.leanX * 0.3 + Math.sin(time * 0.35) * 0.035) * arrived;
@@ -289,9 +297,10 @@ class PinDirector {
 
     easeRamp(this.ramp, spec.ramp, ease(5, delta));
 
-    if (relief !== this.current) {
+    if (relief !== this.current || !wasPlaced) {
       this.current = relief;
-      sim.show(getRelief(relief), sim.pointer.power > 0.3 ? sim.pointer.x : 0, sim.pointer.power > 0.3 ? sim.pointer.z : 0);
+      sim.show(getRelief(relief), 0, 0, !wasPlaced);
+      if (!wasPlaced) sim.settle(time);
     }
 
     sim.morph = mix(from.board, to.board, t);
@@ -366,7 +375,7 @@ class PinDirector {
       this.current = relief;
       sim.morph = board;
       sim.spin = 0;
-      sim.show(getRelief(relief));
+      sim.show(getRelief(relief), 0, 0, true);
       sim.settle(4);
     }
     view.render(sim, pose, this.ramp, time);
@@ -386,7 +395,8 @@ class PinDirector {
     const average = this.loadTime / this.loadFrames;
     this.loadTime = 0;
     this.loadFrames = 0;
-    if (average < 30) return;
+    if (average < 38) return;
+    if (this.economy >= 2) return;
     this.economy++;
     if (this.economy === 1) this.view?.resize(this.width, this.height, (this.ratio = Math.min(1.25, this.ratio)));
     if (this.economy === 2) {

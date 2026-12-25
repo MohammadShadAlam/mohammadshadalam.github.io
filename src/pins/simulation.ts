@@ -10,8 +10,8 @@ interface Ripple {
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (v: number) => v * v * (3 - 2 * v);
 
-const STIFFNESS = 150;
-const DAMPING = 13;
+const STIFFNESS = 165;
+const DAMPING = 16;
 const POINTER_REACH = 0.62;
 
 /**
@@ -57,9 +57,17 @@ export class PinSimulation {
     this.to = relief;
   }
 
-  /** Swaps the relief with a wave that starts at the given point. */
-  show(relief: Relief, x = 0, z = 0) {
-    if (relief === this.to) return;
+  /** Swaps the relief with a wave that starts at the given point, or snaps immediately on re-entry. */
+  show(relief: Relief, x = 0, z = 0, immediate = false) {
+    if (relief === this.to && !immediate) return;
+    if (immediate) {
+      this.from = relief;
+      this.to = relief;
+      this.wipe = 1;
+      this.ripples.length = 0;
+      this.velocity.fill(0);
+      return;
+    }
     this.from = this.wipe > 0.5 ? this.to : this.from;
     this.to = relief;
     this.wipe = 0;
@@ -78,11 +86,14 @@ export class PinSimulation {
     for (let i = 0; i < steps; i++) this.integrate(dt, time);
   }
 
-  /** Jumps straight to rest. Used for reduced motion. */
+  /** Jumps straight to rest. Used for reduced motion and reverse-scroll re-entry. */
   settle(time: number) {
+    this.from = this.to;
     this.wipe = 1;
     this.ripples.length = 0;
-    for (let i = 0; i < 90; i++) this.integrate(1 / 30, time);
+    this.velocity.fill(0);
+    for (let i = 0; i < 60; i++) this.integrate(1 / 30, time);
+    this.velocity.fill(0);
   }
 
   private integrate(dt: number, time: number) {
@@ -92,7 +103,7 @@ export class PinSimulation {
     const sin = Math.sin(this.spin);
     const damping = Math.exp(-DAMPING * dt);
 
-    this.wipe = Math.min(1, this.wipe + dt / 0.95);
+    this.wipe = Math.min(1, this.wipe + dt / 0.72);
     for (let r = this.ripples.length - 1; r >= 0; r--) {
       this.ripples[r].age += dt;
       if (this.ripples[r].age > 2.2) this.ripples.splice(r, 1);
@@ -119,7 +130,7 @@ export class PinSimulation {
         const wz = z - this.wipeZ;
         const w = smooth(clamp01(this.wipe * 2.5 - Math.sqrt(wx * wx + wz * wz) * 0.72));
         const before = this.from.sample(x, z, time);
-        target = before + (target - before) * w + w * (1 - w) * 1.3;
+        target = before + (target - before) * w + w * (1 - w) * 0.9;
       }
 
       if (power > 0.002) {

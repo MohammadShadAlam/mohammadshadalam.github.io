@@ -44,6 +44,7 @@ export interface WebGLQuality {
 const CAMERA_DISTANCE = 6;
 const PIN_LENGTH = 0.46;
 const KEY_POSITION = new Vector3(-2.5, 3.3, 3.6);
+const clamp = (v: number, min: number, max: number) => (v < min ? min : v > max ? max : v);
 
 /**
  * A slim rod with a softly domed head. Vertex colours darken the shaft (a cheap occlusion)
@@ -157,6 +158,7 @@ export class WebGLPinView implements PinView {
   private width = 1;
   private height = 1;
   private amp = 0.3;
+  private contextLost = false;
 
   constructor(canvas: HTMLCanvasElement, layout: PinLayout, quality: WebGLQuality) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -166,6 +168,9 @@ export class WebGLPinView implements PinView {
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
+
+    canvas.addEventListener('webglcontextlost', this.onContextLost, false);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored, false);
 
     this.studio = createStudio(this.renderer);
     this.scene.environment = this.studio.texture;
@@ -219,22 +224,37 @@ export class WebGLPinView implements PinView {
     this.camera.position.set(0, 0, CAMERA_DISTANCE);
   }
 
+  private readonly onContextLost = (event: Event) => {
+    event.preventDefault();
+    this.contextLost = true;
+  };
+
+  private readonly onContextRestored = () => {
+    this.contextLost = false;
+    this.renderer.setClearColor(0x000000, 0);
+  };
+
   resize(width: number, height: number, pixelRatio: number) {
-    this.width = width;
-    this.height = height;
-    this.renderer.setPixelRatio(pixelRatio);
-    this.renderer.setSize(width, height, false);
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    const cappedRatio = clamp(pixelRatio, 1, 1.5);
+    this.renderer.setPixelRatio(cappedRatio);
+    this.renderer.setSize(this.width, this.height, false);
   }
 
   /** Uploads textures and compiles shaders before the first visible frame. */
   async warm() {
+    if (this.contextLost) return;
     await this.renderer.compileAsync(this.scene, this.camera);
   }
 
   private aim(pose: Pose) {
     const { camera, width, height } = this;
+    const safeRadius = Math.max(1, pose.radius);
     camera.aspect = width / height;
-    camera.fov = (2 * Math.atan(height / pose.radius / 2 / CAMERA_DISTANCE) * 180) / Math.PI;
+    const rawFov = (2 * Math.atan(height / safeRadius / 2 / CAMERA_DISTANCE) * 180) / Math.PI;
+    camera.fov = clamp(rawFov, 14, 75);
+    camera.updateProjectionMatrix();
     // Shift the lens instead of the object: the sculpture keeps the same perspective wherever it sits.
     camera.setViewOffset(width, height, width / 2 - pose.x, height / 2 - pose.y, width, height);
     this.sculpture.quaternion.setFromEuler(this.euler.set(pose.tilt, pose.yaw, pose.roll, 'ZYX'));
@@ -244,6 +264,7 @@ export class WebGLPinView implements PinView {
   }
 
   render(sim: PinSimulation, pose: Pose, ramp: Ramp, time: number) {
+    if (this.contextLost) return;
     this.amp = pose.amp;
     this.aim(pose);
 
@@ -273,6 +294,7 @@ export class WebGLPinView implements PinView {
   }
 
   private drift(time: number, linear: Float32Array) {
+    if (!this.motes.visible || this.motes.count === 0) return;
     const { array } = this.motes.instanceMatrix;
     const colors = this.motes.instanceColor!.array;
     for (let i = 0; i < this.motes.count; i++) {
@@ -309,6 +331,7 @@ export class WebGLPinView implements PinView {
   }
 
   clear() {
+    if (this.contextLost) return;
     this.renderer.clear();
   }
 
@@ -319,6 +342,9 @@ export class WebGLPinView implements PinView {
   }
 
   dispose() {
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('webglcontextlost', this.onContextLost, false);
+    canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false);
     for (const mesh of [this.pins, this.motes]) {
       mesh.geometry.dispose();
       (mesh.material as MeshStandardMaterial).dispose();
